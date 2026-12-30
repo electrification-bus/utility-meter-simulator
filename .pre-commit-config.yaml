@@ -2,9 +2,17 @@ repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.15.12
     hooks:
+      # Scoped to what CI checks (`ruff check src tests`). pre-commit passes
+      # filenames, and identifies `examples/utility-meter` as Python by its
+      # shebang, so unscoped hooks reach a file CI never sees and rewrite it:
+      # `examples/` is a reference vendored byte-identical from upstream, and
+      # its worth is that `diff` against upstream shows upstream's changes
+      # rather than this repo's line-length and pyupgrade preferences.
       - id: ruff-check
         args: [--fix, --exit-non-zero-on-fix]
+        files: ^(src|tests)/
       - id: ruff-format
+        files: ^(src|tests)/
 
   # Run mypy through the project venv rather than a pre-commit-managed one. The
   # isolated env would need `ebus-sdk` restated in `additional_dependencies`, and

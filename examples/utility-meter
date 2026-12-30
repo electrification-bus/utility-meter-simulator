@@ -3,8 +3,9 @@
 utility-meter — eBus utility-meter publisher reference implementation.
 
 Publishes a single eBus utility-meter device
-(`energy.ebus.device.utility-meter`, per `data-models/utility-meter.md`
-in the Electrification Bus specification, v0.3) to an MQTT broker, exposing
+(`energy.ebus.device.utility-meter`, per `devices/utility-meter.md` in the
+Electrification Bus specification, written against v0.3 of that data model)
+to an MQTT broker, exposing
 the data model's capabilities: the required `info`, `meter`, and `status`,
 plus the optional `grid`, `doe`, `price`, `demand`, and `power-quality` a
 meter publishes when it has the signal. The `doe` and `price` json properties
@@ -38,7 +39,7 @@ Meter measurements (`meter/active-power`, etc.) are synthesised from a config
 file — this is a publisher reference, not a metrology device.
 
 Usage:
-    ./utility-meter --config /path/to/meter-cfg.json
+    ./utility-meter --config /path/to/meter-cfg.json --broker-config /path/to/broker-cfg.json
 
 See `utility-meter-cfg.example.json` for the config schema.
 """
@@ -52,6 +53,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from datetime import datetime, timezone
 from functools import partial
 from http import HTTPStatus
@@ -70,7 +72,7 @@ DEFAULT_BROKER_CFG_ENV = "EBUS_BROKER_CFG"
 # eBus utility-meter device type per the data model.
 DEVICE_TYPE = "energy.ebus.device.utility-meter"
 
-# Capability node types (the eBus utility-meter data model, v0.3: three MUST
+# Capability node types (devices/utility-meter.md, v0.3: three MUST
 # capabilities plus five optional ones a meter publishes when it has the signal).
 CAPABILITY_INFO = "energy.ebus.capability.info"
 CAPABILITY_METER = "energy.ebus.capability.meter"
@@ -156,9 +158,10 @@ class UtilityMeter:
     Knows nothing about MQTT — the adapter below translates this state to
     Homie/eBus topics.
 
-    Values change via `set_doe_*` methods (driven by the HTTP DOE endpoint)
-    and via `tick()` (driven by a periodic thread that simulates meter
-    measurement updates). Subscribers register callbacks via
+    Values change via `set_doe_*` methods (driven by the HTTP DOE endpoint).
+    A periodic thread also calls `tick()`, which is an unimplemented stub, so
+    meter measurements stay at their configured values. Subscribers register
+    callbacks via
     `add_property_on_change_callback`.
     """
 
@@ -433,7 +436,8 @@ class UtilityMeterAdapter:
     Translates a UtilityMeter to a Homie 5 device on the eBus broker.
 
     Creates one root device of type `energy.ebus.device.utility-meter` with
-    four capability nodes (`info`, `meter`, `status`, `doe`). Each Homie
+    eight capability nodes (`info`, `meter`, `status`, `grid`, `doe`, `price`,
+    `demand`, `power-quality`). Each Homie
     property is mirrored from the corresponding UtilityMeter property via a
     callback.
     """
@@ -453,6 +457,15 @@ class UtilityMeterAdapter:
         self._mqtt_cfg = mqtt_cfg
         self._homie_device: Optional[homie.Device] = None
         self._create_device_and_nodes()
+
+    def stop(self) -> None:
+        """Announce `disconnected` for the meter and disconnect cleanly."""
+        if self._homie_device is not None:
+            self._homie_device.stop()
+
+    def homie_domain(self) -> str:
+        """The Homie domain the meter publishes under."""
+        return self._homie_device.homie_domain()
 
     @staticmethod
     def load_broker_config(config_file: str) -> Dict[str, Any]:
@@ -698,48 +711,88 @@ def start_tick_thread(meter: UtilityMeter, interval_s: float) -> threading.Event
 # ─── Entry point ──────────────────────────────────────────────────────────────
 
 
-def _discover_broker(timeout: float, log: logging.Logger) -> Optional[tuple]:
-    """Discover an eBus broker over mDNS (`_secure-mqtt._tcp`).
+def _discover_broker(mqtt_cfg: Dict[str, Any], timeout: float, log: logging.Logger) -> Optional[Dict[str, Any]]:
+    """Discover an eBus broker over mDNS with ebus-service-discovery.
 
-    Returns (host, port) from the advertisement, preferring the spec `broker`
-    TXT record (the `<host>.local` name the broker's cert SAN covers) and
-    falling back to the SRV target. Returns None on timeout. Requires the
-    optional `mdns` extra (zeroconf).
+    Returns a copy of `mqtt_cfg` with the discovered broker's host, port and
+    `use_tls` (the host is the advertised `broker` TXT value, the name the
+    broker's certificate covers, else the SRV target), or None when no broker
+    is found within `timeout` seconds. A TLS config accepts only
+    `_secure-mqtt._tcp`. When the config names a `host`, only a discovered
+    broker that is that host is used (another broker never receives this
+    config's credentials); otherwise the first ranked broker. Requires the
+    `mdns` extra.
     """
     try:
-        from zeroconf import ServiceBrowser, ServiceListener, Zeroconf
+        from ebus_service_discovery import mdns
+        from ebus_service_discovery.ebus import (
+            SECURE_MQTT_SERVICE,
+            TCP_BROKER_TYPES,
+            BrokerEndpoint,
+            match_configured,
+            rank_brokers,
+        )
     except ImportError:
         log.error("discovery needs the 'mdns' extra: pip install 'ebus-sdk[mdns]'")
         return None
 
-    service_type = "_secure-mqtt._tcp.local."
-    found = threading.Event()
-    result: Dict[str, Any] = {}
-
-    class _Listener(ServiceListener):
-        def add_service(self, zc, type_, name):
-            info = zc.get_service_info(type_, name, timeout=3000)
-            if info is None:
-                return
-            broker = info.properties.get(b"broker")
-            result["host"] = broker.decode() if broker else info.server.rstrip(".")
-            result["port"] = info.port or 8883
-            found.set()
-
-        def update_service(self, zc, type_, name):
-            self.add_service(zc, type_, name)
-
-        def remove_service(self, zc, type_, name):
-            pass
-
-    zc = Zeroconf()
-    ServiceBrowser(zc, service_type, _Listener())
+    # The steps of mdns.find_broker(), driven here so that each browse ends by
+    # the deadline: find_broker's browse window is fixed for the whole call.
+    accept = (SECURE_MQTT_SERVICE,) if mqtt_cfg.get("use_tls") else TCP_BROKER_TYPES
+    configured = BrokerEndpoint.from_mqtt_cfg(mqtt_cfg) if mqtt_cfg.get("host") else None
+    deadline = time.monotonic() + timeout
+    zc = mdns.new_zeroconf()
     try:
-        if found.wait(timeout):
-            return result["host"], result["port"]
-        return None
+        while (remaining := deadline - time.monotonic()) > 0:
+            found = mdns.browse_many(accept, min(3.0, remaining), zc)
+            usable = rank_brokers((BrokerEndpoint.from_instance(i) for i in found), accept=accept)
+            chosen = usable[0] if configured is None and usable else None
+            if configured is not None:
+                chosen = match_configured(configured, usable)
+            if chosen is not None:
+                return chosen.mqtt_cfg(mqtt_cfg)
     finally:
         zc.close()
+    return None
+
+
+def _identity_from_info(device_id: str, info: Dict[str, Any], homie_domain: str):
+    """The `_ebus._tcp` / `_device-info._tcp` identity from the meter's `info` config.
+
+    `homie_domain` adds the `homie_domain`, `homie_version` and `homie_roles` TXT keys.
+    """
+    from ebus_service_discovery.ebus import Identity
+
+    return Identity(
+        device_ids=[device_id],
+        roles=["device"],
+        manufacturer=str(info.get("vendor-name") or "unknown"),
+        model=str(info.get("model") or "unknown"),
+        serial_number=str(info.get("serial-number") or device_id),
+        fw_version=str(info["firmware-version"]) if info.get("firmware-version") else None,
+        device_type=DEVICE_TYPE,
+        homie_domain=homie_domain,
+    )
+
+
+def _start_advertiser(device_id: str, info: Dict[str, Any], homie_domain: str, log: logging.Logger):
+    """Advertise `_ebus._tcp` and `_device-info._tcp` (framework.md requirement 6).
+
+    Returns the running `mdns.Advertiser`, or None when the `mdns` extra is not
+    installed or advertising fails; the meter runs either way.
+    """
+    try:
+        from ebus_service_discovery import mdns
+    except ImportError:
+        log.warning("reason=advertiseSkipped,detail=mdns extra not installed (pip install 'ebus-sdk[mdns]')")
+        return None
+    try:
+        advertiser = mdns.Advertiser(_identity_from_info(device_id, info, homie_domain)).start()
+    except Exception as exc:
+        log.warning("reason=advertiseFailed,error=%s", exc)
+        return None
+    log.info("reason=advertising,instance=%s,server=%s", advertiser.instance_name, advertiser.server)
+    return advertiser
 
 
 def main():
@@ -758,15 +811,22 @@ def main():
     parser.add_argument(
         "--discover",
         action="store_true",
-        help="Discover the broker over mDNS (_secure-mqtt._tcp) and use the "
-        "advertised host/port, overriding 'host'/'port' in the broker config. "
-        "The broker config still supplies the TLS material.",
+        help="Discover the broker over mDNS and use the advertised host/port, "
+        "overriding 'host'/'port' in the broker config. A TLS broker config "
+        "accepts only _secure-mqtt._tcp. The broker config still supplies the "
+        "TLS material and credentials.",
     )
     parser.add_argument(
         "--discover-timeout",
         type=float,
         default=8.0,
         help="Seconds to wait for mDNS broker discovery (default: 8.0).",
+    )
+    parser.add_argument(
+        "--no-advertise",
+        action="store_true",
+        help="Do not advertise _ebus._tcp / _device-info._tcp over mDNS "
+        "(advertised by default when the mdns extra is installed).",
     )
     parser.add_argument(
         "--doe-port",
@@ -778,7 +838,7 @@ def main():
         "--tick-interval",
         type=float,
         default=5.0,
-        help="Synthetic-update interval seconds (default: 5.0).",
+        help="Interval in seconds for tick(), currently an unimplemented stub (default: 5.0).",
     )
     args = parser.parse_args()
 
@@ -804,9 +864,9 @@ def main():
     # eBus broker-discovery flow. The broker config still supplies the TLS
     # material; discovery only fills in where to connect.
     if args.discover:
-        endpoint = _discover_broker(args.discover_timeout, log)
-        if endpoint is not None:
-            mqtt_cfg["host"], mqtt_cfg["port"] = endpoint
+        discovered = _discover_broker(mqtt_cfg, args.discover_timeout, log)
+        if discovered is not None:
+            mqtt_cfg = discovered
             log.info(
                 "reason=brokerDiscovered,host=%s,port=%d",
                 mqtt_cfg["host"],
@@ -829,10 +889,9 @@ def main():
         sys.exit(2)
 
     # Wire it up. Constructing the adapter creates the Homie device, its
-    # capability nodes, and starts the MQTT client (side effects we rely on);
-    # nothing else references it, so we don't bind the instance.
+    # capability nodes, and starts the MQTT client.
     meter = UtilityMeter(meter_cfg, logger=_make_logger("UtilityMeter"))
-    UtilityMeterAdapter(
+    adapter = UtilityMeterAdapter(
         meter,
         device_id=device_id,
         device_name=device_name,
@@ -841,6 +900,11 @@ def main():
     )
     start_doe_endpoint(meter, args.doe_port)
     start_tick_thread(meter, args.tick_interval)
+    advertiser = (
+        None
+        if args.no_advertise
+        else _start_advertiser(device_id, meter_cfg.get("info", {}), adapter.homie_domain(), log)
+    )
 
     log.info(
         "reason=utilityMeterReady,deviceId=%s,deviceType=%s",
@@ -848,8 +912,15 @@ def main():
         DEVICE_TYPE,
     )
 
-    # Wait forever for an event that will never come
-    threading.Event().wait()
+    # Wait until Ctrl-C, then shut down cleanly: stop() publishes
+    # $state=disconnected before disconnecting.
+    try:
+        threading.Event().wait()
+    except KeyboardInterrupt:
+        if advertiser is not None:
+            advertiser.stop()
+        adapter.stop()
+        raise
 
 
 if __name__ == "__main__":

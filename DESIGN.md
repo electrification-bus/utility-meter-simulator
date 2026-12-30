@@ -4,24 +4,25 @@ This document records the starting position, the gap between it and the current 
 
 ## The starting point
 
-`examples/utility-meter` is a working single-file reference publisher, vendored verbatim from `python-sdk/examples/utility-meter` at the time this repo was created. It is 862 lines and publishes a complete utility-meter device, including a small HTTP endpoint that stands in for the utility's out-of-band backhaul for DOE envelopes and price schedules.
+`examples/utility-meter` is a working single-file reference publisher, vendored from `python-sdk/examples/utility-meter` and refreshed from it on 2026-12-30 at upstream `0168eb5`, the last commit there to touch it. It publishes a complete utility-meter device, including a small HTTP endpoint that stands in for the utility's out-of-band backhaul for DOE envelopes and price schedules.
 
 It is kept because it is the only working implementation of this device model and encodes real decisions worth preserving: the DOE and price properties as `json` values carrying a `$format` JSONSchema, validation of posted bodies before publish, and the HTTP shape for injecting utility signals at runtime.
 
 It is **not** the supported entry point, and is not imported by the package. It targets an older revision of the specification (see below), and its architecture is a single script rather than a library a producer can drive.
 
+The refresh carried upstream's discovery and lifecycle work, which the emitter should adopt rather than reimplement (`UMSIM-boe`): broker discovery through `ebus-service-discovery`, where `rank_brokers` and `match_configured` mean a config that names a host never hands its credentials to a different broker; `_ebus._tcp` and `_device-info._tcp` advertising for framework requirement 6, with `--no-advertise` to suppress it; `stop()` and `homie_domain()` on the adapter; and a shutdown that publishes `$state=disconnected` before disconnecting.
+
 This repo is the definitive utility-meter simulator. A clean emitter is built here on `ebus-wire`, `python-sdk/examples/utility-meter` is then removed, and the consumers that reach it by path are redirected to the supported entry point (`UMSIM-ux2`).
 
 ## Specification drift in the vendored reference
 
-Measured at scaffold time against specification commit `4254526`:
+Measured against specification commit `4254526`, on the copy refreshed 2026-12-30:
 
 | | Reference targets | Specification now |
 | --- | --- | --- |
 | Data model version | 0.3 | **0.6** |
-| Document path | `data-models/utility-meter.md` | **`devices/utility-meter.md`** |
 
-Three minor revisions and a file move. The reference's module docstring cites a path that no longer resolves. Nothing here says the reference is wrong on the wire; it says nobody has checked it since 0.3, and the assumption should be that it is wrong somewhere until a drift audit says otherwise.
+Three minor revisions. The file move is closed: the refresh brought upstream's docstring correction, so the reference cites `devices/utility-meter.md` and is written against 0.3 of that document rather than citing the `data-models/` path that no longer resolves. Nothing here says the reference is wrong on the wire; it says nobody has checked it since 0.3, and the assumption should be that it is wrong somewhere until a drift audit says otherwise.
 
 That audit is the first substantive task, and it should be mechanical rather than impressionistic: pin the capability versions (below), then diff what the reference publishes against what the current capability catalogs declare, property by property.
 
@@ -66,7 +67,7 @@ Three findings from that analysis stand, from six independent investigations of 
 
 **Where the utility's signals come in.** The reference exposes an HTTP endpoint for DOE and price. Whether that belongs in the library, in an example, or in a separate driver is unsettled. It is the one part of this device that is genuinely inbound, and it should not be designed by accident.
 
-**What "simulation" means for a revenue meter.** The reference synthesises measurements from a config file and says so plainly: it is a publisher reference, not a metrology device. That is the right posture, and the docs should keep saying it, because a revenue meter is exactly the device someone might mistake for authoritative.
+**What "simulation" means for a revenue meter.** The reference measures nothing and varies nothing: `tick()` is a `pass` stub carrying a TODO, so every measurement stays at its configured value. Upstream's docstrings say so since the refresh, where the copy this repo started from described synthesis it never performed. Keeping that honesty is the right posture for a publisher reference, because a revenue meter is exactly the device someone might mistake for authoritative. Whether the emitter here drives measurements from a signal, and from what, is open.
 
 ## What this repo inherits deliberately
 
