@@ -10,9 +10,11 @@ It is kept because it is the only working implementation of this device model an
 
 It is **not** the supported entry point, and is not imported by the package. It targets an older revision of the specification (see below), and its architecture is a single script rather than a library a producer can drive.
 
+The refreshed copy needs a newer `ebus-sdk` than this package declares, and that is the honest state rather than a defect to hide: it calls `Device.homie_domain()`, which first exists at 0.21.0, while the pin here is `>=0.20.1,<0.21`. Run as `./examples/utility-meter --config ...` it raises `AttributeError` when it reaches the advertiser, because the call is evaluated before `_start_advertiser`'s own `ImportError` guard can degrade gracefully; `--no-advertise` short-circuits it and the example starts, since `homie_domain` is the only SDK API it uses that the pin excludes. Its mDNS paths additionally want the `mdns` extra from 0.26.0, which is what supplies `ebus-service-discovery`. Nothing imports the example, so no gate here fails; raising the pin is part of building the emitter rather than a separate repair.
+
 The refresh carried upstream's discovery and lifecycle work, which the emitter should adopt rather than reimplement (`UMSIM-boe`): broker discovery through `ebus-service-discovery`, where `rank_brokers` and `match_configured` mean a config that names a host never hands its credentials to a different broker; `_ebus._tcp` and `_device-info._tcp` advertising for framework requirement 6, with `--no-advertise` to suppress it; `stop()` and `homie_domain()` on the adapter; and a shutdown that publishes `$state=disconnected` before disconnecting.
 
-This repo is the definitive utility-meter simulator. A clean emitter is built here on `ebus-wire`, `python-sdk/examples/utility-meter` is then removed, and the consumers that reach it by path are redirected to the supported entry point (`UMSIM-ux2`).
+This repo is the definitive utility-meter simulator. A clean emitter is built here on `ebus-devicekit`, `python-sdk/examples/utility-meter` is then removed, and the consumers that reach it by path are redirected to the supported entry point (`UMSIM-ux2`).
 
 ## Specification drift in the vendored reference
 
@@ -39,17 +41,17 @@ There are no eBus-modelled child devices. Per-phase measurements are property-na
 
 `devices/utility-meter.md` 0.6 contains a contradiction worth filing upstream before building against it. The ASCII device tree in *Utility Meter Device* lists seven capabilities and omits `price`; the prose immediately below it reads "The latter five (`grid`, `doe`, `price`, `demand`, `power-quality`)", which counts `price` in. The prose and the registry agree with each other, so the tree is the likely error, but this repo should not silently pick one.
 
-## Decided: consume the shared wire layer from `python-wire`
+## Decided: consume the shared device layer from `python-devicekit`
 
-Build this simulator on `ebus-wire` once it is published. `ebus-panel-sim`'s wire layer is being extracted into `python-wire`, `ebus-panel-sim` then migrates to consuming it, and this repo is its second consumer. The plan is `python-wire/DESIGN.md`; the issue here is `UMSIM-4k8`.
+Build this simulator on `ebus-devicekit` once it is published. `ebus-panel-sim`'s wire layer is being extracted into [`electrification-bus/python-devicekit`](https://github.com/electrification-bus/python-devicekit), `ebus-panel-sim` then migrates to consuming it, and this repo is its second consumer. The plan is that repo's `DESIGN.md`; the issue here is `UMSIM-4k8`.
 
-The sequence runs in order, and as of 2026-12-30 none of it has landed: `python-wire` has no GitHub repository, no publish workflow and no claim on the PyPI name `ebus-wire`, and `ebus-panel-sim` 0.12.0 still carries its wire layer in `src/ebus_panel_sim/wire/`. This repo is unblocked when `ebus-panel-sim` imports `ebus_wire` and its reference-capture goldens come out byte-identical, which is the evidence that the extraction moved no behavior.
+The sequence runs in order, and as of 2026-12-30 it has barely started. The GitHub repository exists, created that day and public. There is no publish workflow and no claim on the PyPI name `ebus-devicekit`, which returns 404; the rename from `ebus-wire` is uncommitted in that checkout, whose `HEAD` still carries `src/ebus_wire/`; and `ebus-panel-sim` 0.12.0 still carries its wire layer in `src/ebus_panel_sim/wire/`. This repo is unblocked when `ebus-panel-sim` imports `ebus_devicekit` and its reference-capture goldens come out byte-identical, which is the evidence that the extraction moved no behavior.
 
 What the first release is planned to give this repo: catalog-hydrated profile loading, including the per-phase pattern expansion that is this device's defining shape; the mapping descriptors; the graph builder; diff-only publishing; and `/set` routing with coverage checking. The bag-builder engine comes a phase later, after which this repo supplies a resolver table rather than writing a publish loop.
 
 What stays here: the vendored spec catalogs and the pin in `.ebus-spec.json`. `ebus-panel-sim` and this repo are on different revisions of every capability both declare except `status`, so a catalog directory shipped from the library would force one spec pin on both consumers and make every spec reconciliation in either a release of the library. The resolver table stays here as well, and so does device lifecycle: `owned_client` and `will_for_root_id` are the workaround for [python-sdk#46](https://github.com/electrification-bus/python-sdk/issues/46), and two consumers wanting them is the argument for closing that issue rather than for vendoring them twice (`UMSIM-b4i`).
 
-`python-wire`'s cap on `ebus-sdk` will pin this repo, because a library's cap binds every consumer. This repo's `>=0.20.1,<0.21` is the tightest of the three and is to be reconciled against the library's published cap once there is one.
+`ebus-devicekit`'s cap on `ebus-sdk` will pin this repo, because a library's cap binds every consumer. This repo's `>=0.20.1,<0.21` is the tightest of the three and is to be reconciled against the library's published cap once there is one.
 
 ### Superseded: build alone against `ebus-sdk`
 
@@ -57,11 +59,11 @@ Recorded 2026-08-07, superseded 2026-12-29. The decision was to copy nothing and
 
 Three findings from that analysis stand, from six independent investigations of `ebus-panel-sim` with each recommendation attacked by two further reviewers on correctness and on cost.
 
-**The wire layer is genuinely device-agnostic.** Its seven modules plus `exceptions.py` and `manifest.py` form a closed subgraph with exactly one panel-domain import, reachable only through `bag_builder.py`. This was proved rather than argued: the closure was copied out, an import hook was installed that raises on any `ebus_panel_sim` import, and a three-phase utility meter was driven through it successfully. A full migration in a scratch checkout came to `164 passed`, `mypy --strict` clean, with zero test-file edits and zero `emitter.py` edits. `python-wire`'s plan reaches the same boundary from the other side, and puts the panel coupling in four named places rather than throughout.
+**The wire layer is genuinely device-agnostic.** Its seven modules plus `exceptions.py` and `manifest.py` form a closed subgraph with exactly one panel-domain import, reachable only through `bag_builder.py`. This was proved rather than argued: the closure was copied out, an import hook was installed that raises on any `ebus_panel_sim` import, and a three-phase utility meter was driven through it successfully. A full migration in a scratch checkout came to `164 passed`, `mypy --strict` clean, with zero test-file edits and zero `emitter.py` edits. `python-devicekit`'s plan reaches the same boundary from the other side, and puts the panel coupling in four named places rather than throughout.
 
 **The highest-value pieces are not simulator-common at all; they belong upstream.** The teardown and transport-ownership correctness (`_sdk_seam.py`) is an `ebus-sdk` gap, filed as [python-sdk#46](https://github.com/electrification-bus/python-sdk/issues/46): `Device` models three teardowns and implements one. The paho test harness in `tests/conftest.py` patches another package's internals, which makes the SDK its honest home. For these the rule of three does not apply, because what that rule prices is the cost of *creating* a shared home, and the home already exists. Waiting for a third simulator to reimplement `$state=lost` incorrectly is not a policy.
 
-**`profile_loader`'s catalog hydration is this device's defining shape.** `_expand_pattern` implements per-phase suffix expansion (`-a`/`-b`/`-c`/`-n`) driven by the spec's own capability catalogs, and the SDK has no equivalent. In the experiment above, a meter profile that selected `voltage-a` by name alone had `datatype=float, unit=V` hydrated straight from the catalog. It was identified then as the piece to reach for first, and it is in `python-wire`'s first release.
+**`profile_loader`'s catalog hydration is this device's defining shape.** `_expand_pattern` implements per-phase suffix expansion (`-a`/`-b`/`-c`/`-n`) driven by the spec's own capability catalogs, and the SDK has no equivalent. In the experiment above, a meter profile that selected `voltage-a` by name alone had `datatype=float, unit=V` hydrated straight from the catalog. It was identified then as the piece to reach for first, and it is in `ebus-devicekit`'s first release.
 
 ## Still open
 
