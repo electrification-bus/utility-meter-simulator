@@ -10,6 +10,8 @@ It is kept because it is the only working implementation of this device model an
 
 It is **not** the supported entry point, and is not imported by the package. It targets an older revision of the specification (see below), and its architecture is a single script rather than a library a producer can drive.
 
+This repo is the definitive utility-meter simulator. A clean emitter is built here on `ebus-wire`, `python-sdk/examples/utility-meter` is then removed, and the consumers that reach it by path are redirected to the supported entry point (`UMSIM-ux2`).
+
 ## Specification drift in the vendored reference
 
 Measured at scaffold time against specification commit `4254526`:
@@ -36,21 +38,29 @@ There are no eBus-modelled child devices. Per-phase measurements are property-na
 
 `devices/utility-meter.md` 0.6 contains a contradiction worth filing upstream before building against it. The ASCII device tree in *Utility Meter Device* lists seven capabilities and omits `price`; the prose immediately below it reads "The latter five (`grid`, `doe`, `price`, `demand`, `power-quality`)", which counts `price` in. The prose and the registry agree with each other, so the tree is the likely error, but this repo should not silently pick one.
 
-## Decided: how much of `ebus-panel-sim`'s architecture applies
+## Decided: consume the shared wire layer from `python-wire`
 
-**Copy nothing yet, and do not wait on a shared library.** Build this simulator against `ebus-sdk` directly. Revisit sharing once there is a real emitter here to compare against, which is the first moment two implementations exist rather than one plus a guess.
+Build this simulator on `ebus-wire` once it is published. `ebus-panel-sim`'s wire layer is being extracted into `python-wire`, `ebus-panel-sim` then migrates to consuming it, and this repo is its second consumer. The plan is `python-wire/DESIGN.md`; the issue here is `UMSIM-4k8`.
 
-The reasoning, from an analysis of `ebus-panel-sim` run on 2026-08-07 (six independent investigations, each recommendation attacked by two further reviewers on correctness and on cost):
+The sequence runs in order, and as of 2026-12-30 none of it has landed: `python-wire` has no GitHub repository, no publish workflow and no claim on the PyPI name `ebus-wire`, and `ebus-panel-sim` 0.12.0 still carries its wire layer in `src/ebus_panel_sim/wire/`. This repo is unblocked when `ebus-panel-sim` imports `ebus_wire` and its reference-capture goldens come out byte-identical, which is the evidence that the extraction moved no behavior.
 
-**The wire layer is genuinely device-agnostic, and that is not the constraint.** Its seven modules plus `exceptions.py` and `manifest.py` form a closed subgraph with exactly one panel-domain import, reachable only through `bag_builder.py`. This was proved rather than argued: the closure was copied out, an import hook was installed that raises on any `ebus_panel_sim` import, and a three-phase utility meter was driven through it successfully. A full migration in a scratch checkout came to `164 passed`, `mypy --strict` clean, with zero test-file edits and zero `emitter.py` edits.
+What the first release is planned to give this repo: catalog-hydrated profile loading, including the per-phase pattern expansion that is this device's defining shape; the mapping descriptors; the graph builder; diff-only publishing; and `/set` routing with coverage checking. The bag-builder engine comes a phase later, after which this repo supplies a resolver table rather than writing a publish loop.
 
-That cheapness is the argument for waiting rather than for acting. Moving this code later costs about what it costs now, so there is nothing to buy by moving early, and something real to lose: an API derived from one implementation and validated against that same implementation.
+What stays here: the vendored spec catalogs and the pin in `.ebus-spec.json`. `ebus-panel-sim` and this repo are on different revisions of every capability both declare except `status`, so a catalog directory shipped from the library would force one spec pin on both consumers and make every spec reconciliation in either a release of the library. The resolver table stays here as well, and so does device lifecycle: `owned_client` and `will_for_root_id` are the workaround for [python-sdk#46](https://github.com/electrification-bus/python-sdk/issues/46), and two consumers wanting them is the argument for closing that issue rather than for vendoring them twice (`UMSIM-b4i`).
 
-**The highest-value pieces are not simulator-common at all; they belong upstream.** The teardown and transport-ownership correctness (`_sdk_seam.py`) is an `ebus-sdk` gap, filed as [python-sdk#46](https://github.com/electrification-bus/python-sdk/issues/46): `Device` models three teardowns and implements one. The paho test harness in `tests/conftest.py` patches another package's internals, which makes the SDK its honest home. Diff-only publishing is a producer concern the SDK is already partway to owning. For these, the rule of three does not apply, because what that rule prices is the cost of *creating* a shared home, and the home already exists. Waiting for a third simulator to reimplement `$state=lost` incorrectly is not a policy.
+`python-wire`'s cap on `ebus-sdk` will pin this repo, because a library's cap binds every consumer. This repo's `>=0.20.1,<0.21` is the tightest of the three and is to be reconciled against the library's published cap once there is one.
 
-**What this repo should therefore do**: depend on `ebus-sdk`, adopt whatever it grows, and write the meter's own wire handling in whatever shape the meter actually needs. If that shape converges on panel-sim's, the later extraction is cheap and will then be justified by two real consumers. If it diverges, nothing was prematurely frozen.
+### Superseded: build alone against `ebus-sdk`
 
-One candidate is worth watching specifically. `profile_loader.py`'s `_expand_pattern` already implements per-phase suffix expansion (`-a`/`-b`/`-c`/`-n`) driven by the spec's own capability catalogs, which is precisely this device's defining shape, and the SDK has no equivalent. In the experiment above, a meter profile that selected `voltage-a` by name alone had `datatype=float, unit=V` hydrated straight from the catalog. If catalog-driven hydration is wanted here, that is the piece to reach for first, and it may justify a shared home before a third consumer exists.
+Recorded 2026-08-07, superseded 2026-12-29. The decision was to copy nothing and to wait, revisiting once there was a real emitter here to compare against, which it named as the first moment two implementations exist rather than one plus a guess. That condition was overtaken rather than met: the simulators are a series rather than a pair, and an API that every later simulator inherits by default is a larger risk than an API derived from one implementation, so the seams are being settled with `ebus-panel-sim` now rather than discovered per consumer.
+
+Three findings from that analysis stand, from six independent investigations of `ebus-panel-sim` with each recommendation attacked by two further reviewers on correctness and on cost.
+
+**The wire layer is genuinely device-agnostic.** Its seven modules plus `exceptions.py` and `manifest.py` form a closed subgraph with exactly one panel-domain import, reachable only through `bag_builder.py`. This was proved rather than argued: the closure was copied out, an import hook was installed that raises on any `ebus_panel_sim` import, and a three-phase utility meter was driven through it successfully. A full migration in a scratch checkout came to `164 passed`, `mypy --strict` clean, with zero test-file edits and zero `emitter.py` edits. `python-wire`'s plan reaches the same boundary from the other side, and puts the panel coupling in four named places rather than throughout.
+
+**The highest-value pieces are not simulator-common at all; they belong upstream.** The teardown and transport-ownership correctness (`_sdk_seam.py`) is an `ebus-sdk` gap, filed as [python-sdk#46](https://github.com/electrification-bus/python-sdk/issues/46): `Device` models three teardowns and implements one. The paho test harness in `tests/conftest.py` patches another package's internals, which makes the SDK its honest home. For these the rule of three does not apply, because what that rule prices is the cost of *creating* a shared home, and the home already exists. Waiting for a third simulator to reimplement `$state=lost` incorrectly is not a policy.
+
+**`profile_loader`'s catalog hydration is this device's defining shape.** `_expand_pattern` implements per-phase suffix expansion (`-a`/`-b`/`-c`/`-n`) driven by the spec's own capability catalogs, and the SDK has no equivalent. In the experiment above, a meter profile that selected `voltage-a` by name alone had `datatype=float, unit=V` hydrated straight from the catalog. It was identified then as the piece to reach for first, and it is in `python-wire`'s first release.
 
 ## Still open
 
