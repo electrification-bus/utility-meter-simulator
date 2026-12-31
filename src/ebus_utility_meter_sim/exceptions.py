@@ -1,7 +1,7 @@
 """Public exception hierarchy for ebus-utility-meter-sim.
 
 One root so a caller can catch everything this package raises without catching
-``Exception``, and distinct leaves so the common producer-side mistakes are
+``Exception``, and distinct leaves so the common publishing mistakes are
 distinguishable at the call site rather than by matching message text.
 """
 
@@ -20,6 +20,6 @@ class ConfigValidationError(UtilityMeterSimError):
 
 
 class EmitterStateError(UtilityMeterSimError):
-    """A producer-side lifecycle mistake: publishing before ``start()``, passing
+    """A publisher lifecycle mistake: publishing before ``start()``, passing
     two answers to which connection to publish through, or addressing an instance
     that was never configured."""

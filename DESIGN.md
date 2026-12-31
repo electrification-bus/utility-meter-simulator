@@ -8,7 +8,7 @@ This document records the starting position, the gap between it and the current 
 
 It is kept because it is the only working implementation of this device model and encodes real decisions worth preserving: the DOE and price properties as `json` values carrying a `$format` JSONSchema, validation of posted bodies before publish, and the HTTP shape for injecting utility signals at runtime.
 
-It is **not** the supported entry point, and is not imported by the package. It targets an older revision of the specification (see below), and its architecture is a single script rather than a library a producer can drive.
+It is **not** the supported entry point, and is not imported by the package. It targets an older revision of the specification (see below), and its architecture is a single script rather than a library a caller can drive.
 
 The refreshed copy needs a newer `ebus-sdk` than this package declares, and that is the honest state rather than a defect to hide: it calls `Device.homie_domain()`, which first exists at 0.21.0, while the pin here is `>=0.20.1,<0.21`. Run as `./examples/utility-meter --config ...` it raises `AttributeError` when it reaches the advertiser, because the call is evaluated before `_start_advertiser`'s own `ImportError` guard can degrade gracefully; `--no-advertise` short-circuits it and the example starts, since `homie_domain` is the only SDK API it uses that the pin excludes. Its mDNS paths additionally want the `mdns` extra from 0.26.0, which is what supplies `ebus-service-discovery`. Nothing imports the example, so no gate here fails; raising the pin is part of building the emitter rather than a separate repair.
 

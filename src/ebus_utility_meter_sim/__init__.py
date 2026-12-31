@@ -1,4 +1,4 @@
-"""ebus-utility-meter-sim — producer-side Homie publisher for the eBus utility meter.
+"""ebus-utility-meter-sim — Homie 5 publisher for the eBus utility meter.
 
 Publishes an eBus **utility meter** (`energy.ebus.device.utility-meter`, per
 `devices/utility-meter.md` in the Electrification Bus specification) as a

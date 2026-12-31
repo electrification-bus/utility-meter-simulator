@@ -13,7 +13,7 @@ name = "ebus-utility-meter-sim"
 # dynamically below). Bump it in ONE place; publish.yml fails the release if the
 # git tag disagrees. Matches the convention across the eBus family.
 dynamic = ["version"]
-description = "Producer-side Homie publisher and simulator for the eBus utility-meter device"
+description = "Homie 5 publisher and simulator for the eBus utility-meter device"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]

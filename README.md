@@ -5,7 +5,7 @@
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A producer-side [Homie 5](https://homieiot.github.io) publisher and simulator for the eBus **utility meter**: the revenue-grade device an electric utility installs at a customer's service entrance. It publishes a spec-conformant `energy.ebus.device.utility-meter` tree to any MQTT broker, so consumers can be built and tested without a revenue meter on the bench.
+A [Homie 5](https://homieiot.github.io) publisher and simulator for the eBus **utility meter**: the revenue-grade device an electric utility installs at a customer's service entrance. It publishes a spec-conformant `energy.ebus.device.utility-meter` tree to any MQTT broker, so consumers can be built and tested without a revenue meter on the bench.
 
 > **Status: scaffold.** The packaging, CI, and release path are in place and green. The emitter is not built yet. `examples/utility-meter` carries the pre-existing reference publisher this work starts from; it targets an older revision of the specification and is kept for reference, not as a supported entry point. See [DESIGN.md](https://github.com/electrification-bus/utility-meter-simulator/blob/main/DESIGN.md) for the gap and the plan.
 

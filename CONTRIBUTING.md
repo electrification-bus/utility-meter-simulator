@@ -1,6 +1,6 @@
 # Contributing to utility-meter-simulator
 
-Thanks for your interest. This project (`ebus-utility-meter-sim`) is a producer-side [Homie 5](https://homieiot.github.io) publisher and simulator for the [Electrification Bus (eBus)](https://ebus.energy) **utility meter**: the revenue-grade device an electric utility installs at a customer's service entrance. It publishes a spec-conformant `energy.ebus.device.utility-meter` tree so consumers can be built and tested without a revenue meter on the bench.
+Thanks for your interest. This project (`ebus-utility-meter-sim`) is a [Homie 5](https://homieiot.github.io) publisher and simulator for the [Electrification Bus (eBus)](https://ebus.energy) **utility meter**: the revenue-grade device an electric utility installs at a customer's service entrance. It publishes a spec-conformant `energy.ebus.device.utility-meter` tree so consumers can be built and tested without a revenue meter on the bench.
 
 It is a sibling of [`ebus-panel-sim`](https://github.com/electrification-bus/distribution-enclosure-simulator), which models the distribution enclosure. If you are looking to model a sub-meter or an enclosure's own service-entrance measurements, that is the repo you want; see the table in the README.
 
