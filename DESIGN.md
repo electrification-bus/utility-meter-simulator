@@ -45,13 +45,13 @@ There are no eBus-modelled child devices. Per-phase measurements are property-na
 
 Build this simulator on `ebus-devicekit` once it is published. `ebus-panel-sim`'s wire layer is being extracted into [`electrification-bus/python-devicekit`](https://github.com/electrification-bus/python-devicekit), `ebus-panel-sim` then migrates to consuming it, and this repo is its second consumer. The plan is that repo's `DESIGN.md`; the issue here is `UMSIM-4k8`.
 
-The sequence runs in order, and as of 2026-12-30 it has barely started. The GitHub repository exists, created that day and public. There is no publish workflow and no claim on the PyPI name `ebus-devicekit`, which returns 404; the rename from `ebus-wire` is uncommitted in that checkout, whose `HEAD` still carries `src/ebus_wire/`; and `ebus-panel-sim` 0.12.0 still carries its wire layer in `src/ebus_panel_sim/wire/`. This repo is unblocked when `ebus-panel-sim` imports `ebus_devicekit` and its reference-capture goldens come out byte-identical, which is the evidence that the extraction moved no behavior.
+The sequence runs in order, and the gate for this repo is its last step. Work here is blocked until `ebus-panel-sim` imports `ebus_devicekit` and its reference-capture goldens come out byte-identical, which is the evidence that the extraction moved no behavior.
 
 What the first release is planned to give this repo: catalog-hydrated profile loading, including the per-phase pattern expansion that is this device's defining shape; the mapping descriptors; the graph builder; diff-only publishing; and `/set` routing with coverage checking. The bag-builder engine comes a phase later, after which this repo supplies a resolver table rather than writing a publish loop.
 
 What stays here: the vendored spec catalogs and the pin in `.ebus-spec.json`. `ebus-panel-sim` and this repo are on different revisions of every capability both declare except `status`, so a catalog directory shipped from the library would force one spec pin on both consumers and make every spec reconciliation in either a release of the library. The resolver table stays here as well, and so does device lifecycle: `owned_client` and `will_for_root_id` are the workaround for [python-sdk#46](https://github.com/electrification-bus/python-sdk/issues/46), and two consumers wanting them is the argument for closing that issue rather than for vendoring them twice (`UMSIM-b4i`).
 
-`ebus-devicekit`'s cap on `ebus-sdk` will pin this repo, because a library's cap binds every consumer. This repo's `>=0.20.1,<0.21` is the tightest of the three and is to be reconciled against the library's published cap once there is one.
+`ebus-devicekit`'s cap on `ebus-sdk` will pin this repo, because a library's cap binds every consumer. This repo's pin is to be reconciled against that published cap, not against whatever the library declares before it ships.
 
 ### Superseded: build alone against `ebus-sdk`
 
